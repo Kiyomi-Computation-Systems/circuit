@@ -18,6 +18,7 @@ Body       = (U #f Bytevector String Producer BinaryInputPort
                 SizedBody WrappedBody TappedBody)
 Producer   = (-> (U Bytevector Eof))
 Params     = (Listof (Pair String String))
+RouteInfo  = (List String (U Symbol #f) (U (Listof Symbol) 'mount))
 Cookies    = (Listof (Pair String String))
 Session    = (Listof (Pair String String))
 TakeOver   = (Transport Bytevector -> Answer)
@@ -1211,6 +1212,17 @@ req-mount-path : Req -> String
 
 The part of the path that the mounts above took, such as `"/api/2"`; `""`
 under none. See [Routing](routing.md).
+
+### `routes-table`
+
+```text
+routes-table : (Listof Route) -> (Listof RouteInfo)
+```
+
+The routes as data, in the order given, groups flattened: each route's
+joined template, its name or `#f`, and its methods; a mount's has `mount`
+where the methods go. It refuses what `make-router` refuses of the routes.
+See [Routing](routing.md).
 
 ## `(circuit params)`
 

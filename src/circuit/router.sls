@@ -66,7 +66,16 @@
 ;;; route's.
 ;;;
 ;;; A route's name, the symbol after its template, is kept for reverse
-;;; routing, which nothing reads yet.
+;;; routing, which isn't here yet; routes-table lists it.
+;;;
+;;; routes-table answers a table as plain data, without making a router:
+;;;
+;;;   (routes-table (list (route "/health" (GET health))
+;;;                       (group "/v1" '()
+;;;                         (route "/nodes/:id" 'node (GET show) (PUT save)))
+;;;                       (mount "/assets" assets)))
+;;;   => (("/health" #f (GET)) ("/v1/nodes/:id" node (GET PUT))
+;;;       ("/assets" #f mount))
 ;;;
 ;;; A decoded value is the client's: it can hold / (from %2F), .. and NUL
 ;;; (from %00), and the server passes dot segments through as sent, so
@@ -80,7 +89,7 @@
 (library (circuit router)
   (export make-router on-not-found on-bad-request on-method-not-allowed
           route GET POST PUT PATCH DELETE OPTIONS ANY METHOD group mount
-          req-path-param req-path-params req-route req-mount-path)
+          req-path-param req-path-params req-route req-mount-path routes-table)
   (import (rnrs) (rnrs mutable-strings)
           (only (circuit request)
                 req? req-method req-path req-ref req-set req-with-path make-req-key)
@@ -94,6 +103,7 @@
   ;; RouterOption = what on-not-found, on-bad-request and on-method-not-allowed make,
   ;;   or a Handler, which stands for (on-not-found it)
   ;; Params = (Listof (Pair String String))
+  ;; RouteInfo = (List String (U Symbol #f) (U (Listof Symbol) 'mount))
 
   ;; --- the table's parts ------------------------------------------------------
 
@@ -422,33 +432,34 @@
 
   (define (empty-word? s) (and (string? s) (= (string-length s) 0)))
 
-  ;; check-joined : Flat -> Void
+  ;; check-joined : Symbol Flat -> Void
   ;; F's joined template begins with /; an empty segment and a catch-all
   ;; come only last; a name comes once. A mount's has no catch-all and
-  ;; doesn't end in /, so it isn't / alone.
-  (define (check-joined f)
+  ;; doesn't end in /, so it isn't / alone. Else an assertion violation
+  ;; from WHO.
+  (define (check-joined who f)
     (let ((template (flat-template f)))
       (unless (and (> (string-length template) 0) (char=? (string-ref template 0) #\/))
-        (assertion-violation 'make-router "a joined template begins with /" template))
+        (assertion-violation who "a joined template begins with /" template))
       (let loop ((segments (flat-segments f)) (names '()))
         (unless (null? segments)
           (let ((s (car segments))
                 (last? (null? (cdr segments))))
             (when (and (empty-word? s) (not last?))
-              (assertion-violation 'make-router "an empty segment comes only last" template))
+              (assertion-violation who "an empty segment comes only last" template))
             (when (and (catch-all? s) (not last?))
-              (assertion-violation 'make-router "a catch-all comes only last" template))
+              (assertion-violation who "a catch-all comes only last" template))
             (let ((name (segment-name s)))
               (when (and name (member name names))
-                (assertion-violation 'make-router "a name comes once in a template" template name))
+                (assertion-violation who "a name comes once in a template" template name))
               (loop (cdr segments) (if name (cons name names) names))))))
       (when (flat-mount? f)
         (when (exists catch-all? (flat-segments f))
-          (assertion-violation 'make-router
+          (assertion-violation who
                                "a mount takes the rest itself, so its template has no catch-all"
                                template))
         (when (empty-word? (car (reverse (flat-segments f))))
-          (assertion-violation 'make-router
+          (assertion-violation who
                                (string-append "a mount's template doesn't end in /, and isn't /"
                                               " alone: the not-found handler takes every path")
                                template)))))
@@ -464,21 +475,21 @@
                          (flat-segments f))))
       (if (flat-mount? f) (append segments '(rest)) segments)))
 
-  ;; check-shapes : (Listof Flat) -> Void
-  (define (check-shapes flats)
+  ;; check-shapes : Symbol (Listof Flat) -> Void
+  (define (check-shapes who flats)
     (let ((seen (make-hashtable equal-hash equal?)))
       (for-each (lambda (f)
                   (let* ((s (shape f))
                          (earlier (hashtable-ref seen s #f)))
                     (when earlier
-                      (assertion-violation 'make-router
+                      (assertion-violation who
                                            "two templates of one shape take the same paths"
                                            earlier (flat-template f)))
                     (hashtable-set! seen s (flat-template f))))
                 flats)))
 
-  ;; check-names : (Listof Flat) -> Void
-  (define (check-names flats)
+  ;; check-names : Symbol (Listof Flat) -> Void
+  (define (check-names who flats)
     (let ((seen (make-eq-hashtable)))
       (for-each (lambda (f)
                   (let ((name (and (route-item? (flat-item f))
@@ -486,10 +497,51 @@
                     (when name
                       (let ((earlier (hashtable-ref seen name #f)))
                         (when earlier
-                          (assertion-violation 'make-router "two routes have one name"
+                          (assertion-violation who "two routes have one name"
                                                name earlier (flat-template f)))
                         (hashtable-set! seen name (flat-template f))))))
                 flats)))
+
+  ;; check-items : Symbol Any -> Void
+  ;; ITEMS is a list of routes, groups and mounts, else an assertion
+  ;; violation from WHO.
+  (define (check-items who items)
+    (unless (list? items)
+      (assertion-violation who "routes are a list" items))
+    (for-each (lambda (x)
+                (unless (item? x)
+                  (assertion-violation who "not a route, a group or a mount" x)))
+              items))
+
+  ;; checked-flats : Symbol (Listof Route) -> (Listof Flat)
+  ;; ITEMS flattened, in the order given, each joined template and the
+  ;; table's shapes and names checked: what breaks a rule is an assertion
+  ;; violation from WHO.
+  (define (checked-flats who items)
+    (let ((flats (reverse (flatten items "" '() '() '()))))
+      (for-each (lambda (f) (check-joined who f)) flats)
+      (check-shapes who flats)
+      (check-names who flats)
+      flats))
+
+  ;; routes-table : (Listof Route) -> (Listof RouteInfo)
+  ;; ROUTES as data, in the order given, groups flattened: each route's
+  ;; joined template, as req-route writes it, its name or #f, and its
+  ;; methods as given; each mount's joined template, #f, and mount. What
+  ;; make-router refuses of ROUTES is an assertion violation here too:
+  ;; routes that are no list of routes, a joined template that breaks a
+  ;; template's rules, two templates of one shape, or two routes of one
+  ;; name.
+  (define (routes-table items)
+    (check-items 'routes-table items)
+    (map (lambda (f)
+           (let ((item (flat-item f)))
+             (if (mount-item? item)
+                 (list (flat-template f) #f 'mount)
+                 (list (flat-template f)
+                       (route-item-name item)
+                       (map entry-method (route-item-entries item))))))
+         (checked-flats 'routes-table items)))
 
   ;; --- make-router: the compiled table ----------------------------------------
 
@@ -644,21 +696,13 @@
   ;; name are each an assertion violation, checked before any middleware is
   ;; applied.
   (define (make-router items . options)
-    (unless (list? items)
-      (assertion-violation 'make-router "routes are a list" items))
-    (for-each (lambda (x)
-                (unless (item? x)
-                  (assertion-violation 'make-router "not a route, a group or a mount" x)))
-              items)
+    (check-items 'make-router items)
     (let* ((handlers (option-handlers options))
            (not-found (or (car handlers) default-not-found))
            (bad-request (cadr handlers))
            (not-allowed (caddr handlers))
-           (flats (reverse (flatten items "" '() '() '())))
+           (flats (checked-flats 'make-router items))
            (root (make-node)))
-      (for-each check-joined flats)
-      (check-shapes flats)
-      (check-names flats)
       (for-each (lambda (f) (insert! root (shape f) (leaf-of f))) flats)
       (lambda (req)
         (let* ((path (req-path req))
