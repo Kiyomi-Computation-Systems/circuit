@@ -9,6 +9,14 @@ release before 1.0.
 
 ### Added
 
+- **`routes-table`, in `(circuit router)`, lists a table's routes as data.** It takes
+  the list `make-router` takes, and answers a row for each route and mount, in the
+  order given, groups flattened: the joined template, as `req-route` writes it, the
+  route's name or `#f`, and its methods as listed, or `mount` for a mount. No handler
+  is in a row and none runs, so a test can hold an app's routes to an API description
+  with `equal?`. It refuses what `make-router` refuses of a table. Routing's page
+  shows it.
+
 - **`(circuit worker)`, for blocking work such as a database query.** `make-worker`
   starts threads of its own, each with the state its set-up makes, such as a
   connection, and a queue of the length you give. `worker-call` runs a job on one of

@@ -33,7 +33,11 @@
 ;;;   - P6 req-mount-path then req-path is the path given, at every level
 ;;;     where the oracle says something reads it, the 400 and 405 handlers
 ;;;     among them, with no middleware changing the path or the request;
-;;;   - P7 the method picks the handler, HEAD and ANY included, or the 405.
+;;;   - P7 the method picks the handler, HEAD and ANY included, or the 405;
+;;;   - P8 routes-table lists a table's routes and mounts as the oracle
+;;;     flattens them, or refuses it, naming itself, exactly when the oracle
+;;;     refuses the table itself, whatever its options; nothing is applied
+;;;     and nothing runs.
 ;;;
 ;;; A property's actual value is its failing cases, each shrunk, and its
 ;;; expected value '(). Each failing case is also written to stdout as
@@ -53,7 +57,7 @@
         (only (circuit middleware) wrap)
         (only (circuit router) make-router on-not-found on-bad-request on-method-not-allowed
               route group mount GET POST PUT PATCH DELETE OPTIONS
-              ANY METHOD req-path-param req-path-params req-route req-mount-path))
+              ANY METHOD req-path-param req-path-params req-route req-mount-path routes-table))
 
 (define runner (test-runner-simple))
 (test-runner-current runner)
@@ -2734,6 +2738,83 @@
 (test-equal "P7: for every route and method: HEAD to HEAD, else GET, else ANY; ANY takes the rest; else the exact 405 and its allow"
   '()
   (property-failures 'P7 (* 2500 multiplier) p7-cases p7-check p7-shrinks p7-tally))
+
+;; --- P8 ---------------------------------------------------------------------------
+
+;; oracle-table : (Listof Entry) -> (Listof (List String (U Symbol #f) (U (Listof Symbol) 'mount)))
+;; What routes-table answers for ENTRIES: each route's joined template,
+;; name and methods, and each mount's joined template, in the order given.
+(define (oracle-table entries)
+  (map (lambda (item)
+         (if (eq? (car item) 'froute)
+             (list (cadr item) (caddr item) (map car (cadddr item)))
+             (list (cadr item) #f 'mount)))
+       (flatten entries "" '())))
+
+;; table-refusal? : Any -> Boolean
+;; An assertion violation from routes-table itself, with a message.
+(define (table-refusal? e)
+  (and (assertion-violation? e) (who-condition? e) (eq? (condition-who e) 'routes-table)
+       (message-condition? e) (string? (condition-message e)) #t))
+
+;; p8-expected : HM -> Any
+;; unbuilt when a constructor refuses one of the table's parts or a router
+;; inside it: a bad template, segment or method, or a route's methods;
+;; refused when the rules refuse the joined table; else the oracle's
+;; table. The top router's options are no part of it.
+(define (p8-expected hm)
+  (let* ((entries (cadr hm))
+         (why (or (entries-inner-refusal entries) (router-refusal entries))))
+    (cond ((not why) (oracle-table entries))
+          ((or (entries-inner-refusal entries)
+               (memq why '(template-neither-empty-nor-slash method-not-an-upper-case-token
+                           route-without-a-method method-listed-twice))
+               (exists (lambda (item)
+                         (eq? (template-problem (cadr item) (if (eq? (car item) 'fmount) 'mount 'route))
+                              'bad-segment))
+                       (flatten entries "" '())))
+           'unbuilt)
+          (else 'refused))))
+
+(define (p8-check hm)
+  (take-applied!)
+  (take-log!)
+  (let* ((expected (p8-expected hm))
+         (routes (guard (e ((refusal? e) 'unbuilt)
+                           (#t (list 'build-raised (describe e))))
+                   (build-entries (cadr hm))))
+         (built-applied (take-applied!))
+         (actual (if (list? routes)
+                     (guard (e ((table-refusal? e) 'refused)
+                               (#t (list 'raised (describe e))))
+                       (routes-table routes))
+                     routes))
+         (applied (take-applied!))
+         (noted (take-log!)))
+    (and (not (and (equal? expected actual)
+                   (null? applied)
+                   (null? noted)))
+         (list 'oracle expected 'routes-table actual 'applied applied 'noted noted))))
+
+(define p8-tally (make-tally))
+
+(define (p8-cases i)
+  (let ((s (case-state 8 i)))
+    (draw* s ((kind (g-int 3))
+              (depth (g-weighted '((5 . 0) (4 . 1) (1 . 2))))
+              (hm (gen-router (if (= kind 2) noise-cfg valid-cfg) depth))
+              (spoiled (if (= kind 1) (gen-spoiled hm) (g-const hm))))
+      (let* ((hm (number-ids spoiled)) (expected (p8-expected hm)))
+        (tally! p8-tally (if (symbol? expected) expected 'listed))
+        (when (and (pair? expected) (exists (lambda (row) (eq? (caddr row) 'mount)) expected))
+          (tally! p8-tally 'with-mount))
+        (when (and (pair? expected) (exists cadr expected)) (tally! p8-tally 'with-name))
+        (when (and (pair? expected) (handler-refusal hm)) (tally! p8-tally 'listed-though-options-refused))
+        (list hm)))))
+
+(test-equal "P8: routes-table lists a table as the oracle flattens it, or refuses it, naming itself, exactly when the oracle refuses the joined table; it applies no middleware and runs no handler"
+  '()
+  (property-failures 'P8 (* 6000 multiplier) p8-cases p8-check p3-shrinks p8-tally))
 
 (test-end "router-properties")
 

@@ -1530,6 +1530,119 @@
                                                    (route "/g/x" (GET h))))))))
       (list r (take-log!)))))
 
+;; --- routes-table ---------------------------------------------------------------
+
+(test-equal (string-append "routes-table lists each route's joined template, its name or #f and its "
+                           "methods, a group flattened, and a mount with mount where the methods go")
+  '(("/health" #f (GET)) ("/v1/nodes/:id" node (GET PUT)) ("/assets" #f mount))
+  (routes-table
+   (list (route "/health" (GET h))
+         (group "/v1" '() (route "/nodes/:id" 'node (GET h) (PUT h)))
+         (mount "/assets" h))))
+
+(test-equal "routes-table of no routes, and of groups that hold none, is empty"
+  '(() ())
+  (list (routes-table '())
+        (routes-table (list (group "/a" '()) (group "/b" '() (group "/c" '()))))))
+
+(test-equal (string-append "routes-table keeps the order given, through nested groups, and the same "
+                           "routes reversed list reversed")
+  '((("/z" #f (GET)) ("/g/b" #f (GET)) ("/g/i/y" #f mount) ("/g/i/c" inner (POST)) ("/g/a" #f (GET))
+     ("/m" #f mount) ("/a" first (GET)))
+    (("/a" first (GET)) ("/m" #f mount) ("/z" #f (GET))))
+  (list (routes-table
+         (list (route "/z" (GET h))
+               (group "/g" '()
+                      (route "/b" (GET h))
+                      (group "/i" '() (mount "/y" h) (route "/c" 'inner (POST h)))
+                      (route "/a" (GET h)))
+               (mount "/m" h)
+               (route "/a" 'first (GET h))))
+        (routes-table (reverse (list (route "/z" (GET h)) (mount "/m" h)
+                                     (route "/a" 'first (GET h)))))))
+
+(test-equal (string-append "routes-table lists a route's methods as given, in the order given: ANY, a "
+                           "METHOD's own symbol, a HEAD only where one was given")
+  '(("/a" #f (PUT GET ANY PROPFIND HEAD)) ("/b" #f (GET)) ("/c" #f (ANY)) ("/d" #f (DELETE PATCH OPTIONS POST)))
+  (routes-table
+   (list (route "/a" (PUT h) (GET h) (ANY h) (METHOD 'PROPFIND h) (METHOD 'HEAD h))
+         (route "/b" (METHOD 'GET h))
+         (route "/c" (METHOD 'ANY h))
+         (route "/d" (DELETE h) (PATCH h) (OPTIONS h) (POST h)))))
+
+(test-equal (string-append "routes-table calls no handler and applies no middleware, and a route and a "
+                           "mount of one template are both listed")
+  '((("/x/a" #f (GET)) ("/x/a" #f mount)) ())
+  (begin
+    (take-log!)
+    (let* ((loud (lambda (req) (note! 'handler) 'h))
+           (mw (lambda (next) (note! 'applied) next))
+           (table (routes-table (list (group "/x" (list mw) (route "/a" (GET loud)) (mount "/a" loud))))))
+      (list table (take-log!)))))
+
+;; The templates a table lists, and what req-route answers a request for
+;; each: (route TEMPLATE PATH) rows, one router of them all.
+(test-equal (string-append "routes-table writes each template as req-route does: a word, a parameter, "
+                           "a catch-all, an empty template under a group, a trailing slash, a mount "
+                           "under a group's parameter")
+  (twice '("/" "/w" "/u/:id" "/f/*rest" "/g" "/g/" "/t/:v/api"))
+  (let* ((tell (lambda (req) (req-route req)))
+         (routes (list (route "/" (GET tell))
+                       (route "/w" (GET tell))
+                       (route "/u/:id" (GET tell))
+                       (route "/f/*rest" (GET tell))
+                       (group "/g" '() (route "" (GET tell)) (route "/" (GET tell)))
+                       (group "/t/:v" '() (mount "/api" tell))))
+         (app (make-router routes)))
+    (list (map car (routes-table routes))
+          (asks app '((GET "/") (GET "/w") (GET "/u/7") (GET "/f/a/b") (GET "/g") (GET "/g/")
+                      (GET "/t/2/api/deep"))))))
+
+(test-equal (string-append "routes-table refuses what make-router refuses of a table, naming itself: "
+                           "routes that are no list, what is no route, a joined template that doesn't "
+                           "begin with /, an empty segment or a catch-all not last, a name twice in a "
+                           "template, a mount with a catch-all or ending in /, two templates of one "
+                           "shape, two routes of one name")
+  (list '(assertion-violation routes-table (routes))
+        '(assertion-violation routes-table ("/x"))
+        (list 'assertion-violation 'routes-table (list an-entry))
+        '(assertion-violation routes-table (""))
+        '(assertion-violation routes-table ("/a//b"))
+        '(assertion-violation routes-table ("/*r/b"))
+        '(assertion-violation routes-table ("/:id/:id" "id"))
+        '(assertion-violation routes-table ("/*r"))
+        '(assertion-violation routes-table ("/a/"))
+        '(assertion-violation routes-table ("/u/:id" "/u/:name"))
+        '(assertion-violation routes-table ("/p" "/p/*r"))
+        '(assertion-violation routes-table (n "/a" "/g/b")))
+  (list (raised (lambda () (routes-table 'routes)))
+        (raised (lambda () (routes-table (list (route "/y" (GET h)) "/x"))))
+        (raised (lambda () (routes-table (list an-entry))))
+        (raised (lambda () (routes-table (list (route "/ok" (GET h)) (route "" (GET h))))))
+        (raised (lambda () (routes-table (list (group "/a/" '() (route "/b" (GET h)))))))
+        (raised (lambda () (routes-table (list (group "/*r" '() (route "/b" (GET h)))))))
+        (raised (lambda () (routes-table (list (group "/:id" '() (route "/:id" (GET h)))))))
+        (raised (lambda () (routes-table (list (mount "/*r" h)))))
+        (raised (lambda () (routes-table (list (mount "/a/" h)))))
+        (raised (lambda () (routes-table (list (route "/u/:id" (GET h)) (route "/u/:name" (POST h))))))
+        (raised (lambda () (routes-table (list (mount "/p" h) (route "/p/*r" (GET h))))))
+        (raised (lambda () (routes-table (list (route "/a" 'n (GET h))
+                                               (group "/g" '() (route "/b" 'n (GET h)))))))))
+
+(test-equal (string-append "make-router still names itself in the refusals routes-table shares, and a "
+                           "table routes-table lists makes a router")
+  '((assertion-violation make-router ("/u/:id" "/u/:name"))
+    (assertion-violation make-router (n "/a" "/b"))
+    (assertion-violation make-router ("/a//b"))
+    constructed)
+  (list (raised (lambda () (make-router (list (route "/u/:id" (GET h)) (route "/u/:name" (POST h))))))
+        (raised (lambda () (make-router (list (route "/a" 'n (GET h)) (route "/b" 'n (GET h))))))
+        (raised (lambda () (make-router (list (group "/a/" '() (route "/b" (GET h)))))))
+        (constructed (lambda ()
+                       (let ((routes (list (route "/a" 'n (GET h)) (mount "/a" h))))
+                         (routes-table routes)
+                         (make-router routes))))))
+
 (test-end "router")
 
 (exit (suite-exit-status runner))

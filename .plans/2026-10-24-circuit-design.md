@@ -1762,6 +1762,20 @@ on the server's byte-machine (ADR-0009):
       read it took 179 ms/MB against 33. #18 takes #17's second ask: it documents the
       wait and promises that a port's raise passes through `read-json`, with rows, for
       jsonparse's next release.
+37. **`routes-table` lists a table's routes as data** (2026-12-06, the owner's #60, for
+    Techo's OpenAPI description). `(routes-table routes)`, in `(circuit router)`, takes
+    the list `make-router` takes and answers a row for each route and mount, in the
+    order given, groups flattened.
+    - **It refuses what `make-router` refuses of a table,** naming itself: a bad joined
+      template, two templates of one shape, two routes of one name. A list it answers
+      is one a router serves. Weighed: listing whatever it is given.
+    - **A row is a list, `(template name methods)`,** compared with `equal?`: the joined
+      template as `req-route` writes it, the name or `#f`, and the methods as listed,
+      with no implied `HEAD`. A mount's row has the symbol `mount` where the methods go.
+      Weighed: records with accessors; a fourth field for the kind.
+    - **It lives on the routes, not on a built router,** which stays a plain handler.
+    - **Reverse routing stays later** (the slice 6 design's §7.3), and a mount's inner
+      routes aren't listed.
 
 ## 16. Open
 

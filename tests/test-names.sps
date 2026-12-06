@@ -87,7 +87,7 @@
 (define router-names
   '(make-router on-not-found on-bad-request on-method-not-allowed
     route GET POST PUT PATCH DELETE OPTIONS ANY METHOD group mount
-    req-path-param req-path-params req-route req-mount-path))
+    req-path-param req-path-params req-route req-mount-path routes-table))
 
 ;; What an app uses: the request's accessors, keys and req-with- helpers,
 ;; req-on-done!, the body's cap; the response's constructors, accessors, keys

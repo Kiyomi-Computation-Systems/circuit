@@ -304,6 +304,45 @@ $ curl http://127.0.0.1:8080/api/2/users/7
 - These strings are the router's own, shared by every request: don't
   mutate them.
 
+## List the routes
+
+`routes-table` answers a table as plain data, without making a router:
+
+```scheme
+(import (rnrs) (circuit) (circuit router))
+
+(define (ok req) (make-res 200 '() "ok\n"))
+
+(define routes
+  (list (route "/health" (GET ok))
+        (group "/v1" '()
+          (route "/nodes/:id" 'node (GET ok) (PUT ok)))
+        (mount "/assets" ok)))
+
+(for-each (lambda (row) (write row) (newline))
+          (routes-table routes))
+```
+
+```text
+("/health" #f (GET))
+("/v1/nodes/:id" node (GET PUT))
+("/assets" #f mount)
+```
+
+- Each row is the joined template, the route's name or `#f`, and its
+  methods. The template is written as `req-route` writes it, so the two
+  compare with `string=?`.
+- The methods are the ones you listed, in your order: `ANY` for an `ANY`
+  entry, and no `HEAD` unless you gave one.
+- A mount's row has `mount` where the methods go. What it serves inside is
+  its handler's business, and isn't listed.
+- The rows come in the order given, groups flattened. No handler and no
+  middleware is in them, and none runs.
+- It refuses what `make-router` refuses of a table, so a list it answers
+  is one a router serves.
+- Give the same list to `make-router`. A test can then hold the rows to an
+  API description, with `equal?`.
+
 ## Percent-decoding
 
 With the first program on this page:

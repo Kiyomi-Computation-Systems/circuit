@@ -259,7 +259,11 @@ close-out under **Close-outs**, newest first.
     run's.
   - `examples/worker.sps` runs a blocking job while `/` answers at once, and its rows
     hold every answer its README row gives.
-- **Next:** the owner's call. A release would carry the worker. Publishing circuit on
+- **`routes-table` lists a router's routes as data**, squashed from
+  [PR #61](https://github.com/Kiyomi-Computation-Systems/circuit/pull/61) on 2026-12-06,
+  which closes the owner's #60; its close-out is below. The owner's answers are design
+  §15.37.
+- **Next:** the owner's call. A release would carry the worker and `routes-table`. Publishing circuit on
   Akku is a slice of its own too (ADR-0011).
 
 ## Open
@@ -344,6 +348,47 @@ close-out under **Close-outs**, newest first.
   `chez-http1`. It stays as background; the design supersedes it where they differ.
 
 ## Close-outs
+
+### 2026-12-06: `routes-table`, a router's routes as data, in PR #61
+
+On the owner's "lets pickup issue#60", for Techo's OpenAPI description. One commit on
+`routes-table` (124e857), then this close-out. I built it alone, with no subagent.
+
+- **The owner's answers** to the issue's three questions, design §15.37:
+  - it refuses what `make-router` refuses of a table, naming itself;
+  - a row is a list, `(template name methods)`, and a mount's has the symbol `mount`
+    where the methods go;
+  - it takes the routes, not a built router, and is named `routes-table`.
+- **`routes-table`**, in `(circuit router)`: a row for each route and mount, in the
+  order given, groups flattened. The template is the joined one, as `req-route` writes
+  it, and the methods are as listed, with no implied `HEAD`. `make-router`'s table
+  checks now take a `who`, and both share them: `make-router` still names itself.
+- **The suites:**
+  - `tests/test-router.sps`, eight rows: the issue's example whole, the empty table,
+    the order, the methods, no handler called and no middleware applied, each template
+    against `req-route`'s answer, every refusal with its irritants, and `make-router`'s
+    who.
+  - `tests/test-router-properties.sps`, P8: 6,000 generated tables, seed 20261027,
+    against the suite's own oracle. 3,759 are listed, 1,216 refused, and 1,025 can't be
+    built; 123 are listed though `make-router` refuses their options.
+  - `tests/test-names.sps`: the export.
+- **Watched failing:** every new row but one, against a stub that answered a symbol.
+  The one, `make-router`'s who, fails under two of the mutants.
+- **Mutants:** 19, each put first on the path, each failing a named row: each check
+  skipped for `routes-table`, each who swapped both ways, the order and the methods
+  reversed, a route's or a mount's own template for the joined one, the name dropped,
+  a mount's marker as `()` and as `(mount)`, mounts dropped, an implied `HEAD`, `ANY`
+  dropped, and the middleware applied. One died on a load error from my typo, which is
+  no kill; repaired, it fails six rows. The reference suite fails on a wrong alias and
+  on a wrong signature.
+- **What the work found:** the page's program first called `text`, which each page
+  defines for itself, and raised. It makes its response with `make-res` now, and the
+  page's output is that run's.
+- **Docs and records:** Routing's "List the routes", the reference's entry and its
+  `RouteInfo` alias, CHANGELOG's Unreleased, and design §15.37.
+- **The checks**, in the container: `make test`, 34 of 34 suites, `make gate` and
+  `make check-help`, before the page's fix; `make check-site` and the reference suite
+  after it.
 
 ### 2026-11-24: #53 closed, and its fifth worker trap on the Workers page, in PR #59
 
